@@ -1,0 +1,128 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Crystal Run</title>
+<meta name="claude:search" content="A small 3D WebGL arcade game. Steer a ship through space to collect crystals and dodge rocks, using keys, mouse or touch. An endless runner and asteroid dodger with low-poly shapes.">
+<link href="https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@500;700&display=swap" rel="stylesheet">
+<style>
+:root{--sky:#1b1f4a;--ink:#f2f0ff;--mint:#5ef2c2;--coral:#ff7a6b;box-sizing:border-box;padding:env(safe-area-inset-top,0) 0 env(safe-area-inset-bottom,0);color-scheme:dark}
+html,body{height:100%;margin:0;overflow:hidden}
+body{background:var(--sky);color:var(--ink);font:500 18px "Chakra Petch",system-ui,sans-serif}
+canvas{position:fixed;inset:0;touch-action:none}
+#hud{position:fixed;top:0;left:0;right:0;padding:calc(env(safe-area-inset-top,0px) + 14px) 18px;display:flex;justify-content:space-between;pointer-events:none}
+#menu{position:fixed;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;padding:24px}
+h1{font-size:clamp(38px,9vw,72px);margin:0}
+button{font:700 20px "Chakra Petch",system-ui,sans-serif;background:var(--mint);color:var(--sky);border:0;border-radius:6px;padding:12px 32px;cursor:pointer}
+button:focus-visible{outline:3px solid var(--ink);outline-offset:3px}
+</style>
+</head>
+<body>
+<div id="hud"><span id="score"></span><span id="lives"></span></div>
+<div id="menu">
+<h1 id="title">Crystal Run</h1>
+<p id="msg">Collect green crystals and dodge the rocks.<br>Steer with arrows or WASD, or drag.</p>
+<button id="play">Start flying</button>
+</div>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script>
+const $=id=>document.getElementById(id);
+if(!window.THREE){$('msg').textContent='The 3D library didn’t load. Reload the page to try again.';throw 0}
+let renderer;
+try{renderer=new THREE.WebGLRenderer({antialias:true})}
+catch(e){$('msg').textContent='WebGL is unavailable here. Try another browser or turn on hardware acceleration.';throw e}
+renderer.setPixelRatio(Math.min(devicePixelRatio,2));
+document.body.prepend(renderer.domElement);
+const scene=new THREE.Scene();
+scene.background=new THREE.Color(0x1b1f4a);
+scene.fog=new THREE.Fog(0x1b1f4a,25,70);
+const camera=new THREE.PerspectiveCamera(65,1,.1,100);
+camera.position.set(0,2.5,8);
+scene.add(new THREE.HemisphereLight(0xcfd4ff,0x40204a,1));
+const sun=new THREE.DirectionalLight(0xffffff,.7);sun.position.set(4,6,5);scene.add(sun);
+const mat=c=>new THREE.MeshStandardMaterial({color:c,flatShading:true});
+
+const ship=new THREE.Group();
+const body=new THREE.Mesh(new THREE.ConeGeometry(.45,1.6,6),mat(0xf2f0ff));
+body.rotation.x=-Math.PI/2;
+const wing=new THREE.Mesh(new THREE.BoxGeometry(2,.1,.55),mat(0xff7a6b));
+wing.position.z=.45;
+ship.add(body,wing);scene.add(ship);
+
+const starPos=[];
+for(let i=0;i<900;i++)starPos.push((Math.random()-.5)*80,(Math.random()-.5)*50,-Math.random()*70);
+const starGeo=new THREE.BufferGeometry();
+starGeo.setAttribute('position',new THREE.Float32BufferAttribute(starPos,3));
+const stars=[0,-70].map(z=>{const s=new THREE.Points(starGeo,new THREE.PointsMaterial({color:0xaab0ff,size:.12}));s.position.z=z;scene.add(s);return s});
+
+const rockGeo=new THREE.DodecahedronGeometry(.8),gemGeo=new THREE.OctahedronGeometry(.45);
+const rockMat=mat(0x8a6fb0),gemMat=mat(0x5ef2c2);gemMat.emissive.set(0x1d8a6c);
+
+let items=[],keys={},target=null,running=false,score,lives,time,spawn,safe,best=0;
+try{best=+localStorage.getItem('best')||0}catch(e){}
+function hud(){$('score').textContent=`Score ${score}  Best ${best}`;$('lives').textContent=`Shields ${lives}`}
+function start(){
+  items.forEach(o=>scene.remove(o));items=[];keys={};target=null;
+  score=time=spawn=safe=0;lives=3;running=true;
+  ship.position.set(0,0,0);$('menu').style.display='none';$('play').blur();hud();
+}
+function end(){
+  running=false;ship.visible=true;
+  if(score>best){best=score;try{localStorage.setItem('best',best)}catch(e){}}
+  hud();$('title').textContent='Ship down';$('msg').textContent=`You scored ${score}.`;
+  $('play').textContent='Fly again';$('menu').style.display='flex';
+}
+$('play').onclick=start;
+addEventListener('keydown',e=>{keys[e.code]=1;target=null;if(e.code.startsWith('Arrow'))e.preventDefault()});
+addEventListener('keyup',e=>keys[e.code]=0);
+addEventListener('blur',()=>keys={});
+function point(e){target={x:(e.clientX/innerWidth*2-1)*6,y:(1-e.clientY/innerHeight*2)*4}}
+renderer.domElement.addEventListener('pointerdown',point);
+renderer.domElement.addEventListener('pointermove',e=>{if(e.pointerType==='mouse'||e.buttons)point(e)});
+
+function resize(){
+  renderer.setSize(innerWidth,innerHeight);
+  camera.aspect=innerWidth/innerHeight;
+  camera.fov=camera.aspect<1?85:65;
+  camera.updateProjectionMatrix();
+}
+addEventListener('resize',resize);resize();
+
+const clamp=THREE.MathUtils.clamp,clock=new THREE.Clock();
+renderer.setAnimationLoop(()=>{
+  const dt=Math.min(clock.getDelta(),.05),speed=running?14+Math.min(time*.3,22):4;
+  stars.forEach(s=>{s.position.z+=speed*dt*.5;if(s.position.z>70)s.position.z-=140});
+  if(running){
+    time+=dt;spawn-=dt;safe-=dt;
+    const p=ship.position,ox=p.x;
+    const kx=(keys.ArrowRight||keys.KeyD||0)-(keys.ArrowLeft||keys.KeyA||0);
+    const ky=(keys.ArrowUp||keys.KeyW||0)-(keys.ArrowDown||keys.KeyS||0);
+    p.x+=kx*9*dt;p.y+=ky*9*dt;
+    if(target){p.x+=(target.x-p.x)*6*dt;p.y+=(target.y-p.y)*6*dt}
+    const w=camera.aspect<1?3.2:6;
+    p.x=clamp(p.x,-w,w);p.y=clamp(p.y,-3,3.5);
+    ship.rotation.z=clamp(-(p.x-ox)/dt*.06,-.6,.6);
+    ship.visible=safe<=0||Math.floor(safe*10)%2===0;
+    if(spawn<=0){
+      spawn=7/speed;
+      const gem=Math.random()<.35,o=new THREE.Mesh(gem?gemGeo:rockGeo,gem?gemMat:rockMat);
+      const aim=Math.random()<.3;
+      o.position.set(aim?p.x:(Math.random()*2-1)*w,aim?p.y:Math.random()*6-3,-65);
+      o.userData.gem=gem;scene.add(o);items.push(o);
+    }
+    items=items.filter(o=>{
+      o.position.z+=speed*dt;o.rotation.x+=dt;o.rotation.y+=dt*1.5;
+      const hit=o.position.distanceTo(p)<(o.userData.gem?1.1:1.15);
+      if(hit&&o.userData.gem){score+=10;hud();scene.remove(o);return false}
+      if(hit&&safe<=0){lives--;safe=1.5;hud();scene.remove(o);return false}
+      if(o.position.z>9){scene.remove(o);return false}
+      return true;
+    });
+    if(lives<=0)end();
+  }
+  renderer.render(scene,camera);
+});
+</script>
+</body>
+</html>
